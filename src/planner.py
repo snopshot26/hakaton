@@ -308,6 +308,7 @@ class Planner:
         
         # GENEROUS max steps: 15 normal, 25 relaxed
         queue = deque()
+        bomb_positions = {bomb.pos.to_tuple() for bomb in state.bombs}
         visited: Set[Tuple[int, int]] = {bomb_pos.to_tuple()}
         if start_pos:
             visited.add(start_pos.to_tuple())
@@ -326,7 +327,7 @@ class Planner:
                 if world.is_blocked(neighbor) or neighbor in state.obstacles:
                     continue
                 # Skip tiles with existing bombs
-                if any(b.pos.x == neighbor.x and b.pos.y == neighbor.y for b in state.bombs):
+                if neighbor_tuple in bomb_positions:
                     continue
                 # NO reservation check - just physical reachability
                 # NOTE: We allow blast tiles here - we'll check at return time
@@ -342,12 +343,8 @@ class Planner:
             
             current_tuple = current.to_tuple()
             
-            # Check if this is a valid escape position (outside blast, not blocked, no bomb)
-            in_blast = current_tuple in blast_positions
-            is_blocked = world.is_blocked(current) or current in state.obstacles
-            has_bomb = any(b.pos.x == current.x and b.pos.y == current.y for b in state.bombs)
-            
-            if not in_blast and not is_blocked and not has_bomb:
+            # Only passable tiles enter the queue.
+            if current_tuple not in blast_positions:
                 # Found valid escape!
                 return current
             
@@ -360,7 +357,7 @@ class Planner:
                     continue
                 
                 neighbor_tuple = neighbor.to_tuple()
-                if neighbor_tuple in visited:
+                if neighbor_tuple in visited or neighbor_tuple in bomb_positions:
                     continue
                 
                 # Only add if potentially passable (not wall/obstacle)

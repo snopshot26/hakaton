@@ -24,6 +24,18 @@ tile=(4, 5) hits=2 score=30.0
 route=(4, 5) -> (4, 6) -> (4, 7)
 ```
 
+Run `python -m examples.one_turn --map` to append a close-up of the route. Read each `(x, y)` pair by finding the column across the top and the row down the left.
+
+```text
+y/x  3  4  5
+  5  #  @  #
+  6  .  *  .
+  7  .  E  .
+@ start  # crate  * step  E safe exit  . open
+```
+
+Follow column 4 from `@` to `E`. The unit must move through `*` before the blast reaches it. The exit is safe from this bomb in the offline arena.
+
 | Decision | What the bot sees |
 | --- | --- |
 | **Count hits** | At `(4, 5)`, the radius-one cross reaches crates on the left and right. The vertical lane is open. |

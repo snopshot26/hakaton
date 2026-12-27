@@ -1,10 +1,10 @@
-![The agent evaluates two orange crates, moves two cells down the mint route and clears the blast.](docs/cover.svg)
+![The bot evaluates two orange crates, moves two cells down the mint route and clears the blast.](docs/cover.gif)
 
 # DatsJingleBang
 
-**Can a unit clear two obstacles and still get out in time?** This Python agent plays a grid-based tournament game by scoring moves, searching for escape routes and coordinating teammates. It uses explicit rules and breadth-first search (BFS). You can replay the decision above without a game server or API key.
+**Can a unit clear two obstacles and still get out in time?** This Python bot plays a grid-based tournament game by scoring moves, searching for escape routes and coordinating teammates. It uses explicit rules and breadth-first search (BFS). You can replay the decision above without a game server or API key.
 
-[Replay one turn](#replay-one-turn) · [Team strategy](#how-the-team-plans-a-turn) · [Development history](#how-the-agent-evolved)
+[Replay one turn](#replay-one-turn) · [Team strategy](#how-the-team-plans-a-turn) · [Development history](#how-the-bot-evolved)
 
 ## Replay one turn
 
@@ -24,13 +24,13 @@ tile=(4, 5) hits=2 score=30.0
 route=(4, 5) -> (4, 6) -> (4, 7)
 ```
 
-| Decision | What the agent sees |
+| Decision | What the bot sees |
 | --- | --- |
 | **Count hits** | At `(4, 5)`, the radius-one cross reaches crates on the left and right. The vertical lane is open. |
 | **Rank the tile** | Two hits are worth `1 + 2 = 3` game points. The planner multiplies that by ten. With no nearby teammates or reservations, the ranking score stays at **30**. |
 | **Find an exit** | The first step down still lies inside the cross. BFS reaches `(4, 7)` on the second step, just beyond its reach. |
 
-Try removing one obstacle in the example. The default scorer requires two hits, so the same tile now fails the first check. In a live match the agent can lower that threshold when it runs out of options.
+Try removing one obstacle in the example. The default scorer requires two hits, so the same tile now fails the first check. In a live match the bot can lower that threshold when it runs out of options.
 
 ## How the team plans a turn
 
@@ -41,7 +41,7 @@ Try removing one obstacle in the example. The default scorer requires two hits, 
 
 The animation illustrates one local decision. In a changing arena, other units can move into the route. After repeated failed searches, the planner can also accept a risky target without a clear escape.
 
-## How the agent evolved
+## How the bot evolved
 
 - **19 Dec 2025 · `565a48a`** — The early implementation separated the [turn loop](core/tick.py), game state and tactical logic in `core/`.
 - **20 Dec 2025 · `e9f09ba`** — The root entry point switched to `src/`, with separate modules for world memory, planning, move reservations and [request pacing](src/rate_limiter.py). The repository also retains a [separate implementation](bot/README.md) under `bot/`.
@@ -54,7 +54,7 @@ Run the offline suite for both implementations.
 python -m pytest -q
 ```
 
-The [planner tests](tests/test_planner.py) check that the unit can detour around a wall and rejects a tile enclosed on all four sides. The [coordination tests](tests/test_reservations.py) simulate a server asking the agent to slow down, then verify that planning resumes after the wait.
+The [planner tests](tests/test_planner.py) check that the unit can detour around a wall and rejects a tile enclosed on all four sides. The [coordination tests](tests/test_reservations.py) simulate a server asking the bot to slow down, then verify that planning resumes after the wait.
 
 <details>
 <summary>Optional tournament connection</summary>

@@ -5,7 +5,7 @@ import os
 
 # API Configuration
 API_URL = os.getenv("API_URL", "https://games-test.datsteam.dev")
-API_TOKEN = os.getenv("API_TOKEN", "02f42812-62c4-49d3-a1ff-19c6bdf1e683")
+API_TOKEN = os.getenv("API_TOKEN") or os.getenv("API_KEY")
 
 # Timing Configuration
 TICK_DELAY = float(os.getenv("TICK_DELAY", "0.5"))  # seconds between ticks

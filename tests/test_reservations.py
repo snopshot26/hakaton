@@ -103,26 +103,39 @@ def test_escape_path_with_no_bombs():
 
 
 def test_rate_limit_handling():
-    """Test that rate limit tracking works correctly"""
+    """A 429 suspends planning until Retry-After expires."""
+    from unittest.mock import Mock, patch
+
     from src.bot import Bot
     from src.client import APIClient
-    from unittest.mock import Mock, patch
-    
-    # Create a mock client that returns None (simulating rate limit)
-    mock_client = Mock(spec=APIClient)
-    mock_client.get_arena.return_value = None
-    
-    bot = Bot(mock_client)
-    bot.rate_limited = False
-    
-    # First tick - should mark as rate limited
-    bot.tick()
-    assert bot.rate_limited == True, "Should mark as rate limited when get_arena returns None"
-    
-    # Second tick - should skip planning
-    initial_tick = bot.tick_count
-    bot.tick()
-    assert bot.tick_count == initial_tick, "Should not increment tick when rate limited"
+
+    client = Mock(spec=APIClient)
+    bot = Bot(client)
+
+    def reject(*, rate_limiter):
+        rate_limiter.handle_429(retry_after=2)
+        return None
+
+    client.get_arena.side_effect = reject
+    with patch("src.rate_limiter.time.time", return_value=bot.rate_limiter.last_update) as now:
+        bot.tick()
+        assert bot.rate_limited and bot.tick_count == 0
+        bot.tick()
+        assert bot.tick_count == 0
+        client.get_arena.assert_called_once()
+
+        now.return_value += 3
+        client.get_arena.side_effect = None
+        client.get_arena.return_value = {"round": "recovered"}
+        bot.tick()
+        assert not bot.rate_limited
+        assert bot.tick_count == 1
+        assert bot.cached_state.round_name == "recovered"
+
+        client.get_arena.return_value = None
+        bot.tick()
+        assert not bot.rate_limited  # Missing data alone does not imply HTTP 429.
+        assert bot.tick_count == 1
 
 
 if __name__ == "__main__":

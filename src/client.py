@@ -118,7 +118,6 @@ class APIClient:
                     body_preview = json.dumps(json_data)[:200]
                     logger.debug(
                         f"POST {url}\n"
-                        f"  Headers: {dict(self.session.headers)}\n"
                         f"  Body type: {type(json_data).__name__}\n"
                         f"  Body preview: {body_preview}"
                     )

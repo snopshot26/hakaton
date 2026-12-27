@@ -4,7 +4,7 @@ Unit tests for planner module
 import pytest
 from src.models import Position, ArenaState, Bomber, Bomb
 from src.planner import Planner
-from src.world import WorldMemory
+from src.world import TileInfo, WorldMemory
 
 
 def test_bomb_tile_scoring_single_obstacle():
@@ -60,7 +60,14 @@ def test_bomb_tile_scoring_two_obstacles():
     # Should return target with k=2
     assert target is not None
     assert target.obstacle_count == 2
-    assert target.escape_pos is not None
+    assert target.escape_pos == Position(4, 7)
+    assert target.score == 30
+    # A real tick updates memory before scoring. Crates block movement but count as hits.
+    state.bombers = [Bomber("unit", Position(4, 5), True, True, 1, 0, 0)]
+    world.update(state, 1)
+    assert world.is_blocked(Position(5, 5))
+    observed = planner.score_bomb_tile(Position(4, 5), state, world, bomber_id="unit")
+    assert observed == target
 
 
 def test_bomb_tile_scoring_four_obstacles():
@@ -86,11 +93,15 @@ def test_bomb_tile_scoring_four_obstacles():
         player_name="test"
     )
     
-    target = planner.score_bomb_tile(Position(4, 5), state, world)
-    
+    # The default planner must reject this otherwise valuable enclosed tile.
+    origin = Position(4, 5)
+    assert planner.score_bomb_tile(origin, state, world) is None
+
+    # Test the maximum score separately, with the escape requirement relaxed.
+    target = planner.score_bomb_tile(origin, state, world, require_escape=False)
     assert target is not None
     assert target.obstacle_count == 4
-    assert target.score > 0
+    assert target.score == pytest.approx(10 * 10 * 1.3 * 1.5)
 
 
 def test_bfs_path_simple():
@@ -129,7 +140,7 @@ def test_bfs_path_blocked():
     # Create wall blocking path
     walls = [Position(1, 0), Position(1, 1), Position(1, 2)]
     for wall in walls:
-        world.tiles[wall.to_tuple()] = world.TileInfo(is_wall=True, is_observed=True)
+        world.tiles[wall.to_tuple()] = TileInfo(is_wall=True, is_observed=True)
     
     state = ArenaState(
         bombers=[],
@@ -149,9 +160,10 @@ def test_bfs_path_blocked():
     
     path = planner.bfs_path(start, goal, state, world)
     
-    # Should find alternative path or return None
-    if path:
-        assert path[-1].x == goal.x and path[-1].y == goal.y
+    # The shortest detour passes below the three-cell wall.
+    assert path is not None and len(path) == 6
+    assert path[-1] == goal
+    assert not any(step in walls for step in path)
 
 
 def test_bfs_path_max_length():

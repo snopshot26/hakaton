@@ -38,7 +38,7 @@ def main():
     """Main entry point"""
     # Get configuration from environment
     base_url = os.getenv("BASE_URL", "https://games-test.datsteam.dev")
-    api_key = os.getenv("API_KEY", os.getenv("API_TOKEN", "02f42812-62c4-49d3-a1ff-19c6bdf1e683"))
+    api_key = os.getenv("API_KEY") or os.getenv("API_TOKEN")
     use_bearer = os.getenv("USE_BEARER", "false").lower() == "true"
     
     if not api_key:

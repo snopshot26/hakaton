@@ -34,7 +34,7 @@ class Bot:
         
         self.booster_manager = BoosterManager()
         self.tick_count = 0
-        self.last_arena_fetch = 0.0
+        self.rate_limited = False
         # Cache arena state to avoid duplicate fetches
         self.cached_state: Optional[ArenaState] = None
         self.cached_tick = -1
@@ -68,38 +68,31 @@ class Bot:
             raise
     
     def tick(self):
-        """Execute one tick"""
+        """Advance game time only after receiving a usable arena snapshot."""
+        # APIClient consumes the request token. Only check readiness here.
+        if self.rate_limiter.wait_time() > 0:
+            self.rate_limited = True
+            return
+
+        arena_data = self.client.get_arena(rate_limiter=self.rate_limiter)
+        self.rate_limited = self.rate_limiter.consecutive_429s > 0
+        if not arena_data:
+            logger.warning("No arena snapshot available, skipping planning")
+            return
+
+        try:
+            state = parse_arena_response(arena_data)
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError) as exc:
+            logger.error("Failed to parse arena response: %s", exc)
+            return
+
+        self.rate_limiter.reset_429()
+        self.rate_limited = False
         self.tick_count += 1
-        
-        # Fetch arena state (only once per tick, use cache if available)
-        if self.cached_tick == self.tick_count and self.cached_state:
-            state = self.cached_state
-            logger.debug(f"📦 Using cached arena state for tick {self.tick_count} (version={self.arena_version})")
-        else:
-            # Check rate limiter before fetching
-            if not self.rate_limiter.acquire():
-                wait_time = self.rate_limiter.wait_time()
-                if wait_time > 0.1:  # Only skip if significant wait
-                    logger.warning(f"⏸️  Rate limited, skipping arena fetch for tick {self.tick_count} (wait {wait_time:.1f}s)")
-                    return
-            
-            arena_data = self.client.get_arena(rate_limiter=self.rate_limiter)
-            if not arena_data:
-                # Check if it was a 429 - handle via rate limiter
-                logger.warning(f"⚠️  Failed to fetch arena state for tick {self.tick_count} (may be rate limited)")
-                return
-            
-            try:
-                state = parse_arena_response(arena_data)
-                self.cached_state = state
-                self.cached_tick = self.tick_count
-                self.arena_version += 1
-                self.rate_limiter.reset_429()  # Reset on successful fetch
-                logger.debug(f"✅ Fetched arena state for tick {self.tick_count} (version={self.arena_version})")
-            except Exception as e:
-                logger.error(f"❌ Failed to parse arena response: {e}")
-                return
-        
+        self.cached_state = state
+        self.cached_tick = self.tick_count
+        self.arena_version += 1
+
         # Reset SOFT reservations for new tick (HARD reservations persist with TTL)
         self.planner.reset_soft_reservations()
         

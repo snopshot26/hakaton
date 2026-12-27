@@ -1,107 +1,64 @@
-# DatsJingleBang Bot
+![The agent evaluates two orange crates, moves two cells down the mint route and clears the blast.](docs/cover.svg)
 
-Production-ready tactical bot for the DatsJingleBang tournament.
+# DatsJingleBang
 
-## Strategy
+**Can a unit clear two obstacles and still get out in time?** This Python agent plays a grid-based tournament game by scoring moves, searching for escape routes and coordinating teammates. It uses explicit rules and breadth-first search (BFS). You can replay the decision above without a game server or API key.
 
-- **Win condition**: Maximize placement points through consistent high round ranks
-- **Approach**: Low-variance strategy focusing on high score per bomb + survival
+[Replay one turn](#replay-one-turn) · [Team strategy](#how-the-team-plans-a-turn) · [Development history](#how-the-agent-evolved)
 
-### Roles
+## Replay one turn
 
-- **1 Anchor bomber**: Prioritizes survival, avoids mobs/bombs, only low-risk 2+ obstacle bombs
-- **3 Farmers**: Main score engine, hunt 2-4 obstacle bombs with safe exits
-- **2 Scouts**: Map reveal + opportunistic traps/kills when safe
+From the repository root, use Python 3.11+ to set up an isolated environment. On Windows, activate it with `.venv\Scripts\Activate.ps1` in PowerShell.
 
-### Bomb Tile Selection
-
-- Explosion is a cross pattern; each ray stops at first obstacle/bomb
-- Evaluate tile by counting obstacle "first hits" in 4 directions => k in [0..4]
-- Default: only bomb if k >= 2. Prefer k=3 or k=4
-- Safety constraint: ensure post-bomb escape tile outside blast lines
-
-### Scoring
-
-- Obstacle score per bomb capped at 10 total via 1+2+3+4 (max 4 obstacle hits)
-- Enemy kill +10, mob kill +10, own death -10, full wipe causes -10% current score
-- Tie-breakers: more enemies killed, fewer bombs used, shorter distance traveled
-
-## Setup
-
-### Requirements
-
-- Python 3.11+
-- pip
-
-### Installation
-
-```bash
-pip install -r requirements.txt
+```sh
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m examples.one_turn
 ```
 
-### Environment Variables
+The [offline example](examples/one_turn.py) calls the same [planner](src/planner.py) as the game client. It builds a small arena fixture, evaluates one candidate and prints the path.
 
-```bash
-export BASE_URL="https://games-test.datsteam.dev"  # or https://games.datsteam.dev for production
-export API_KEY="your-api-key-here"  # or API_TOKEN
-export USE_BEARER="true"  # Use Authorization: Bearer (default), set to "false" for X-Auth-Token
+```text
+tile=(4, 5) hits=2 score=30.0
+route=(4, 5) -> (4, 6) -> (4, 7)
 ```
 
-### Running
+| Decision | What the agent sees |
+| --- | --- |
+| **Count hits** | At `(4, 5)`, the radius-one cross reaches crates on the left and right. The vertical lane is open. |
+| **Rank the tile** | Two hits are worth `1 + 2 = 3` game points. The planner multiplies that by ten. With no nearby teammates or reservations, the ranking score stays at **30**. |
+| **Find an exit** | The first step down still lies inside the cross. BFS reaches `(4, 7)` on the second step, just beyond its reach. |
 
-```bash
-python main.py
+Try removing one obstacle in the example. The default scorer requires two hits, so the same tile now fails the first check. In a live match the agent can lower that threshold when it runs out of options.
+
+## How the team plans a turn
+
+1. **Observe once.** The [turn loop](src/bot.py) gives all ready units the same arena snapshot. [World memory](src/world.py) keeps track of known walls and obstacles while leaving unexplored cells open for search.
+2. **Assign roles.** With six units alive, four farmers look for points and two scouts explore. At three or fewer, one unit becomes an anchor to prioritize survival.
+3. **Avoid crowding.** The planner discounts targets near teammates and reserved cells. A unit can temporarily claim its destination and first step so the next unit can plan around it.
+4. **Reconcile with the server.** The [reservation manager](src/reservations.py) keeps confirmed destinations for three ticks. Rejected commands release their claims, so a failed move does not block the team indefinitely.
+
+The animation illustrates one local decision. In a changing arena, other units can move into the route. After repeated failed searches, the planner can also accept a risky target without a clear escape.
+
+## How the agent evolved
+
+- **19 Dec 2025 · `565a48a`** — The early implementation separated the [turn loop](core/tick.py), game state and tactical logic in `core/`.
+- **20 Dec 2025 · `e9f09ba`** — The root entry point switched to `src/`, with separate modules for world memory, planning, move reservations and [request pacing](src/rate_limiter.py). The repository also retains a [separate implementation](bot/README.md) under `bot/`.
+
+## Check the behavior
+
+Run the offline suite for both implementations.
+
+```sh
+python -m pytest -q
 ```
 
-## Project Structure
+The [planner tests](tests/test_planner.py) check that the unit can detour around a wall and rejects a tile enclosed on all four sides. The [coordination tests](tests/test_reservations.py) simulate a server asking the agent to slow down, then verify that planning resumes after the wait.
 
-```
-datsjinglebang-bot/
-├── src/
-│   ├── __init__.py
-│   ├── client.py      # HTTP client with rate limiting
-│   ├── models.py      # Data models for API responses
-│   ├── world.py       # Global map memory
-│   ├── planner.py     # Role assignment, target selection, pathing
-│   ├── boosters.py    # Booster purchase logic
-│   └── bot.py         # Main loop orchestration
-├── tests/
-│   └── test_planner.py  # Unit tests
-├── main.py            # Entry point
-├── requirements.txt   # Dependencies
-└── README.md         # This file
-```
+<details>
+<summary>Optional tournament connection</summary>
 
-## API Endpoints
+For an authorized game server, supply `BASE_URL` and your own `API_KEY` or `API_TOKEN` through the process environment before running `python main.py`. The root entry point uses `X-Auth-Token` by default. Set `USE_BEARER=true` if the server expects Bearer authentication. [Example settings](.env.example) show the variable names. The program reads the process environment directly. Keep credentials outside the repository. The offline replay requires none of these settings.
 
-- `GET /api/rounds` - Get round schedule
-- `GET /api/arena` - Get current arena state
-- `POST /api/move` - Send move commands
-- `GET /api/booster` - Get available boosters
-- `POST /api/booster` - Purchase booster
-
-## Rate Limiting
-
-- Maximum 3 requests per second
-- Token bucket rate limiter
-- Exponential backoff on 429 responses
-
-## Features
-
-- **World Memory**: Tracks observed tiles, treats unknown as blocked for safety
-- **BFS Pathing**: Shortest path finding with max length 30
-- **Bomb Scoring**: Evaluates tiles by obstacle "first hits" in cross pattern
-- **Role-Based Strategy**: Anchor, Farmers, Scouts with distinct behaviors
-- **Booster Management**: Priority-based purchase system
-- **Mob Handling**: Avoids contact, respects sleep mechanics
-
-## Testing
-
-```bash
-python -m pytest tests/
-```
-
-## License
-
-MIT
-
+</details>

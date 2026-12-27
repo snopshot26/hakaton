@@ -132,11 +132,8 @@ class Planner:
                     check_pos.y < 0 or check_pos.y >= state.map_size[1]):
                     break
                 
-                # Stop at wall
-                if world.is_blocked(check_pos):
-                    break
-                
-                # Check for obstacle (first hit)
+                # Memory also marks destructible crates as blocked for movement.
+                # Score a visible crate before testing terrain passability.
                 if check_pos in state.obstacles:
                     obstacle_hits += 1
                     hit_obstacle = True
@@ -144,6 +141,9 @@ class Planner:
                     hit_directions.append(f"{dir_name}@{r}")
                     break
                 
+                if world.is_blocked(check_pos) or check_pos in state.walls:
+                    break
+
                 # Stop at existing bomb
                 if any(b.pos.x == check_pos.x and b.pos.y == check_pos.y for b in state.bombs):
                     break

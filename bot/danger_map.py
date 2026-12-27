@@ -6,7 +6,7 @@ Computes:
 - Blast zones from active bombs (including chain reactions)
 - Mob danger zones (predicted positions)
 """
-from typing import Dict, Set, Tuple, List
+from typing import Dict, Set, Tuple, List, Optional
 from dataclasses import dataclass
 import logging
 

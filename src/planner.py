@@ -283,6 +283,15 @@ class Planner:
             escape_pos=escape_pos
         )
     
+    @staticmethod
+    def _movement_blockers(state: ArenaState) -> Set[Tuple[int, int]]:
+        """Current obstacles in addition to walls and crates remembered by the world."""
+        blocked = {pos.to_tuple() for pos in state.walls}
+        blocked.update(pos.to_tuple() for pos in state.obstacles)
+        blocked.update(bomb.pos.to_tuple() for bomb in state.bombs)
+        blocked.update(mob.pos.to_tuple() for mob in state.mobs if mob.safe_time <= 0)
+        return blocked
+
     def _find_escape_position(self, bomb_pos: Position, state: ArenaState,
                               world: WorldMemory, bomb_range: int, 
                               relaxed: bool = False, start_pos: Optional[Position] = None) -> Optional[Position]:
@@ -306,68 +315,29 @@ class Planner:
                 if world.is_blocked(check_pos) or check_pos in state.obstacles:
                     break
         
-        # GENEROUS max steps: 15 normal, 25 relaxed
-        queue = deque()
-        bomb_positions = {bomb.pos.to_tuple() for bomb in state.bombs}
-        visited: Set[Tuple[int, int]] = {bomb_pos.to_tuple()}
-        if start_pos:
-            visited.add(start_pos.to_tuple())
         max_steps = 25 if relaxed else 15
-        
-        # Get starting point for BFS
-        search_start = start_pos if start_pos and start_pos != bomb_pos else bomb_pos
-        
-        # Add initial neighbors - ALLOW blast tiles in queue, just don't return them as escape
-        for dx, dy in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
-            neighbor = Position(search_start.x + dx, search_start.y + dy)
-            if (neighbor.x >= 0 and neighbor.x < state.map_size[0] and
-                neighbor.y >= 0 and neighbor.y < state.map_size[1]):
-                neighbor_tuple = neighbor.to_tuple()
-                # Skip blocked tiles (walls/obstacles) - can't walk through
-                if world.is_blocked(neighbor) or neighbor in state.obstacles:
-                    continue
-                # Skip tiles with existing bombs
-                if neighbor_tuple in bomb_positions:
-                    continue
-                # NO reservation check - just physical reachability
-                # NOTE: We allow blast tiles here - we'll check at return time
-                
-                visited.add(neighbor_tuple)
-                queue.append((neighbor, 0))
-        
+        search_start = start_pos or bomb_pos
+        queue = deque([(search_start, 0)])
+        visited = self._movement_blockers(state)
+        visited.update((search_start.to_tuple(), bomb_pos.to_tuple()))
+
         while queue:
             current, steps = queue.popleft()
-            
+            # Blast tiles can be crossed but cannot be the final destination.
+            if steps and current.to_tuple() not in blast_positions:
+                return current
             if steps >= max_steps:
                 continue
-            
-            current_tuple = current.to_tuple()
-            
-            # Only passable tiles enter the queue.
-            if current_tuple not in blast_positions:
-                # Found valid escape!
-                return current
-            
-            # Even if this tile is not valid escape, explore its neighbors
+
             for dx, dy in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
                 neighbor = Position(current.x + dx, current.y + dy)
-                
-                if (neighbor.x < 0 or neighbor.x >= state.map_size[0] or
-                    neighbor.y < 0 or neighbor.y >= state.map_size[1]):
+                if not (0 <= neighbor.x < state.map_size[0] and 0 <= neighbor.y < state.map_size[1]):
                     continue
-                
-                neighbor_tuple = neighbor.to_tuple()
-                if neighbor_tuple in visited or neighbor_tuple in bomb_positions:
+                if neighbor.to_tuple() in visited or world.is_blocked(neighbor):
                     continue
-                
-                # Only add if potentially passable (not wall/obstacle)
-                if world.is_blocked(neighbor) or neighbor in state.obstacles:
-                    visited.add(neighbor_tuple)
-                    continue
-                
-                visited.add(neighbor_tuple)
+                visited.add(neighbor.to_tuple())
                 queue.append((neighbor, steps + 1))
-        
+
         # FALLBACK: If no escape found in normal BFS, try finding ANY tile outside blast
         # This handles edge cases where paths go through blast zones
         if relaxed:
@@ -859,22 +829,18 @@ class Planner:
     
     def bfs_path(self, start: Position, goal: Position, state: ArenaState,
                 world: WorldMemory, max_length: int = 30) -> Optional[List[Position]]:
-        """BFS shortest path, max length 30"""
-        if start.x == goal.x and start.y == goal.y:
-            return []
-        
-        queue = deque([(start, [start])])
-        visited: Set[Tuple[int, int]] = {start.to_tuple()}
-        
+        """Return the shortest route of at most max_length moves, excluding start."""
+        queue = deque([(start, [])])
+        visited = self._movement_blockers(state)
+        visited.add(start.to_tuple())
+
         while queue:
             current, path = queue.popleft()
-            
-            if len(path) > max_length:
-                continue  # Too long
-            
-            if current.x == goal.x and current.y == goal.y:
-                return path[1:]  # Exclude start
-            
+            if current == goal:
+                return path
+            if len(path) >= max_length:
+                continue
+
             # Check neighbors
             for dx, dy in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
                 neighbor = Position(current.x + dx, current.y + dy)
@@ -890,15 +856,6 @@ class Planner:
                 
                 # Blocked check
                 if world.is_blocked(neighbor):
-                    continue
-                
-                # Check for bombs (can't pass through)
-                if any(b.pos.x == neighbor.x and b.pos.y == neighbor.y for b in state.bombs):
-                    continue
-                
-                # Check for mobs (contact kills) - only awake mobs (safe_time <= 0)
-                if any(m.pos.x == neighbor.x and m.pos.y == neighbor.y 
-                      for m in state.mobs if m.safe_time <= 0):  # Only awake mobs
                     continue
                 
                 visited.add(neighbor_tuple)
@@ -985,15 +942,11 @@ class Planner:
         
         # Score neighbors: prefer unblocked, unreserved, safe from explosions, not reversing
         scored = []
+        blocked = self._movement_blockers(state)
         for neighbor in neighbors:
-            # Skip if blocked (walls/obstacles only - NOT allied units)
-            if world.is_blocked(neighbor) or neighbor in state.obstacles:
+            if neighbor.to_tuple() in blocked or world.is_blocked(neighbor):
                 continue
-            
-            # Skip if has bomb
-            if any(b.pos.x == neighbor.x and b.pos.y == neighbor.y for b in state.bombs):
-                continue
-            
+
             # Skip if reserved by another agent (unless ignoring reservations)
             if not ignore_reservations and self.is_reserved(neighbor, bomber.id):
                 logger.debug(f"  {bomber.id[:8]}: Neighbor ({neighbor.x},{neighbor.y}) reserved, skipping")
@@ -1043,7 +996,8 @@ class Planner:
         """
         start = bomber.pos
         queue = deque([(start, [])])
-        visited = {start.to_tuple()}
+        visited = self._movement_blockers(state)
+        visited.add(start.to_tuple())
         max_x, max_y = state.map_size
         
         while queue:
@@ -1099,12 +1053,13 @@ class Planner:
         # BFS to find nearest bombable position
         start = bomber.pos
         queue = deque([(start, [])])  # (position, path_to_get_there)
-        visited = {start.to_tuple()}
+        visited = self._movement_blockers(state)
+        visited.add(start.to_tuple())
         
         while queue:
             current, path = queue.popleft()
             
-            if len(path) > max_steps:
+            if len(path) >= max_steps:
                 continue
             
             # Check neighbors
@@ -1118,7 +1073,7 @@ class Planner:
                 
                 if nt in visited:
                     continue
-                if world.is_blocked(neighbor) or neighbor in state.obstacles:
+                if world.is_blocked(neighbor):
                     continue
                 
                 visited.add(nt)
@@ -1356,65 +1311,33 @@ class Planner:
                 cluster_target = self._find_obstacle_cluster_target(bomber, state, world, max_radius=search_radius)
                 if cluster_target:
                     path = self.bfs_path(bomber.pos, cluster_target, state, world, max_length=12)
-                    if path is not None:  # [] is valid (already at target)
-                        # CRITICAL: If already at cluster (path=[]), try to place bomb HERE!
-                        if len(path) == 0:
-                            # We're at a cluster position - try placing bomb with relaxed requirements
-                            bomb_target = self.score_bomb_tile(
-                                bomber.pos, state, world, bomber.id, 
-                                min_k=1, require_escape=False, bomber=bomber
-                            )
-                            if bomb_target and bomb_target.obstacle_count >= 1:
-                                logger.info(
-                                    f"💣 {bomber.id[:8]} [{role.value}]: AT CLUSTER - placing bomb k={bomb_target.obstacle_count}"
-                                )
-                                result = ([], bomb_target.pos)
-                                self.planned_actions[bomber.id] = result
-                                return result
-                            # Can't bomb here, move away to try elsewhere
-                            logger.debug(f"  {bomber.id[:8]}: At cluster but can't bomb, will try frontier")
-                        else:
-                            # Moving to cluster
-                            first_step = path[0]
-                            if self.soft_reserve(cluster_target, bomber.id, first_step, current_tick):
-                                self.last_steps[bomber.id] = first_step
-                                logger.info(
-                                    f"🧭 {bomber.id[:8]} [{role.value}]: Moving to obstacle cluster at "
-                                    f"({cluster_target.x},{cluster_target.y}) (path {len(path)} steps)"
-                                )
-                                result = (path, None)
-                                self.planned_actions[bomber.id] = result
-                                return result
-
-                # NEW: BFS search for nearest position with k>=1 (guaranteed reachable)
-                bombable_path = self._find_nearest_bombable_position(bomber, state, world, max_steps=30)
-                if bombable_path is not None:
-                    if len(bombable_path) == 0:
-                        # Already at bombable position - place bomb!
-                        bomb_target = self.score_bomb_tile(
-                            bomber.pos, state, world, bomber.id,
-                            min_k=1, require_escape=False, bomber=bomber
-                        )
-                        if bomb_target and bomb_target.obstacle_count >= 1:
-                            logger.info(
-                                f"💣 {bomber.id[:8]} [{role.value}]: AT BOMBABLE POS - placing bomb k={bomb_target.obstacle_count}"
-                            )
-                            result = ([], bomb_target.pos)
-                            self.planned_actions[bomber.id] = result
-                            return result
-                    else:
-                        first_step = bombable_path[0]
-                        dest = bombable_path[-1]
-                        if self.soft_reserve(dest, bomber.id, first_step, current_tick):
+                    # An empty route would retry the current tile, already checked above.
+                    if path:
+                        # Moving to cluster
+                        first_step = path[0]
+                        if self.soft_reserve(cluster_target, bomber.id, first_step, current_tick):
                             self.last_steps[bomber.id] = first_step
                             logger.info(
-                                f"🎯 {bomber.id[:8]} [{role.value}]: Moving to bombable position "
-                                f"({dest.x},{dest.y}) (path {len(bombable_path)} steps)"
+                                f"🧭 {bomber.id[:8]} [{role.value}]: Moving to obstacle cluster at "
+                                f"({cluster_target.x},{cluster_target.y}) (path {len(path)} steps)"
                             )
-                            result = (bombable_path, None)
+                            result = (path, None)
                             self.planned_actions[bomber.id] = result
                             return result
-
+                # NEW: BFS search for nearest position with k>=1 (guaranteed reachable)
+                bombable_path = self._find_nearest_bombable_position(bomber, state, world, max_steps=30)
+                if bombable_path:
+                    first_step = bombable_path[0]
+                    dest = bombable_path[-1]
+                    if self.soft_reserve(dest, bomber.id, first_step, current_tick):
+                        self.last_steps[bomber.id] = first_step
+                        logger.info(
+                            f"🎯 {bomber.id[:8]} [{role.value}]: Moving to bombable position "
+                            f"({dest.x},{dest.y}) (path {len(bombable_path)} steps)"
+                        )
+                        result = (bombable_path, None)
+                        self.planned_actions[bomber.id] = result
+                        return result
                 frontier_path = self._find_frontier_path(bomber, state, world, max_length=40)
                 if frontier_path is not None and len(frontier_path) > 0:  # Need actual movement
                     first_step = frontier_path[0]
